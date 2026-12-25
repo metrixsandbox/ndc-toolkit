@@ -146,7 +146,8 @@ export function parseBarcode(raw) {
   const { elements, warnings } = parseElementString(s);
   const get = (ai) => elements.find((e) => e.ai === ai)?.value;
   const gtin = get('01');
-  if (!gtin) return null;
+  // A GTIN is exactly 14 digits; anything else (such as a typed NDC starting with 01, "0143-9311-10") is not a barcode.
+  if (!gtin || !/^\d{14}$/.test(gtin)) return null;
   const n = ndcFromGtin(gtin);
   if (!n) warnings.push('This GTIN does not carry an NDC (not a US drug package, or a non-NDC GS1 prefix)');
   else if (!n.checkOk) warnings.push('The GTIN check digit does not match: rescan');

@@ -89,6 +89,9 @@ describe('GS1 barcodes', () => {
 
   it('returns null for text that is not a barcode', () => {
     expect(parseBarcode('0409-4902-34')).toBeNull();
+    expect(parseBarcode('0143-9311-10')).toBeNull(); // starts with "01", the GTIN code
+    expect(parseBarcode('01439311 10')).toBeNull();
+    expect(parseTypedNdc('0143-9311-10').candidates[0].ndc11).toBe('00143931110');
     expect(parseBarcode('dextrose')).toBeNull();
   });
 });

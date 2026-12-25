@@ -29,8 +29,10 @@
     search = null;
     const s = String(raw ?? '').trim();
     if (!s) return;
-    const barcode = parseBarcode(s);
-    if (!barcode && !parseTypedNdc(s) && /[a-z]{3,}/i.test(s)) return nameSearch(s);
+    // A typed NDC wins over a barcode reading: "0143-9311-10" also starts with the GS1 code for a GTIN (01).
+    const typedFirst = parseTypedNdc(s);
+    const barcode = typedFirst ? null : parseBarcode(s);
+    if (!barcode && !typedFirst && /[a-z]{3,}/i.test(s)) return nameSearch(s);
     let candidates, kind = 'package';
     if (barcode) {
       if (!barcode.ndc10digits) {
