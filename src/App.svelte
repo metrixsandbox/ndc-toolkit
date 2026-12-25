@@ -2,9 +2,11 @@
   import Scanner from './components/Scanner.svelte';
   import Result from './components/Result.svelte';
   import History from './components/History.svelte';
+  import SearchResults from './components/SearchResults.svelte';
   import { parseBarcode, GS } from './lib/gs1.js';
   import { candidates10, parseTypedNdc } from './lib/ndc.js';
-  import { resolveCandidates, lookupAll } from './lib/lookup.js';
+  import { resolveCandidates, lookupAll, searchByName, spellingSuggestions } from './lib/lookup.js';
+  import { loadWatch, saveWatch, parseWatchFile, addFile, buildIndex, matchNdc, matchName, verdictText } from './lib/watch.js';
   import { drugName, flags, historyEntry } from './lib/summary.js';
   import { loadHistory, saveHistory } from './lib/history.js';
 
@@ -14,14 +16,21 @@
   let error = $state('');
   let view = $state(null); // {barcode, chosen, others, result, name, flags, unconfirmed}
   let history = $state(loadHistory());
+  let search = $state(null); // name search results
+  let watch = $state(loadWatch());
+  const index = $derived(buildIndex(watch));
+  let watchMsg = $state('');
+  let fileInput = $state();
   let input = $state();
 
   async function handle(raw) {
     error = '';
     view = null;
+    search = null;
     const s = String(raw ?? '').trim();
     if (!s) return;
     const barcode = parseBarcode(s);
+    if (!barcode && !parseTypedNdc(s) && /[a-z]{3,}/i.test(s)) return nameSearch(s);
     let candidates, kind = 'package';
     if (barcode) {
       if (!barcode.ndc10digits) {
@@ -32,7 +41,7 @@
     } else {
       const typed = parseTypedNdc(s);
       if (!typed) {
-        error = 'Not an NDC or a drug barcode. Try 0409-4902-34, 00409490234, or scan the package.';
+        error = 'Not an NDC, drug name or drug barcode. Try 0409-4902-34, 00409490234, etomidate, or scan the package.';
         return;
       }
       ({ candidates, kind } = typed);
@@ -55,9 +64,15 @@
       const r = await lookupAll({ ndc11: chosen.ndc11, ndc10: chosen.ndc10, product: chosen.product, lot: barcode?.lot });
       const name = drugName(r.fda.v, r.status.v) || '(name not found)';
       const fl = flags({ barcode, status: r.status.v, props: r.props.v, fda: r.fda.v, shortages: r.shortages.v, recalls: r.recalls.v });
-      view = { barcode, chosen, others, result: r, name, flags: fl, unconfirmed, input: s };
-      const entry = historyEntry({ barcode, chosen, result: r, name });
+      const match = chosen.ndc11 ? matchNdc(index, chosen.ndc11) : null;
+      if (match?.row?.verdict === 'cannot') fl.unshift({ level: 'bad', text: `Cardinal: cannot order (watch list ${watch.drugs?.asOf || ''})`.replace(' ()', '') });
+      const wName = match?.row?.drug || match?.ndcRow?.drug;
+      view = { barcode, chosen, others, result: r, name: name === '(name not found)' && wName ? wName : name, flags: fl, unconfirmed, input: s,
+               watch: match ? { match, asOf: watch.drugs?.asOf || watch.ndcs?.asOf || '' } : null };
+      const entry = historyEntry({ barcode, chosen, result: r, name: view.name });
       entry.flags = fl.filter((f) => f.level !== 'info').map((f) => f.text);
+      const v = verdictText(match?.row, match?.ndcRow);
+      if (v && !entry.flags.some((f) => f.startsWith('Cardinal:'))) entry.flags.unshift(v);
       history = [entry, ...history];
       saveHistory(history);
     } catch (e) {
@@ -66,6 +81,49 @@
       working = false;
       queueMicrotask(() => input?.focus()); // ready for the next scan from a USB scanner
     }
+  }
+
+  async function nameSearch(q) {
+    working = true;
+    try {
+      const res = await searchByName(q);
+      const suggestions = res.products.length ? [] : await spellingSuggestions(q).catch(() => []);
+      search = { q, ...res, suggestions, watch: matchName(watch, q) };
+    } catch (e) {
+      error = `Search failed: ${e.message}. Check the connection and try again.`;
+    } finally {
+      working = false;
+      queueMicrotask(() => input?.focus());
+    }
+  }
+
+  async function importFiles(e) {
+    watchMsg = '';
+    const el = e.currentTarget; // gone from the event after the first await
+    const files = [...(el.files ?? [])];
+    let w = watch;
+    const done = [];
+    for (const f of files) {
+      try {
+        const parsed = parseWatchFile(await f.text(), f.name);
+        w = addFile(w, parsed, f.name);
+        done.push(`${f.name}: ${parsed.rows.length} ${parsed.kind === 'drugs' ? 'drugs' : 'NDCs'}`);
+      } catch (err) {
+        watchMsg = err.message;
+      }
+    }
+    el.value = ''; // lets the same file be picked again
+    if (done.length) {
+      watch = w;
+      saveWatch(watch);
+      watchMsg = `Loaded ${done.join(', ')}.`;
+    }
+  }
+
+  function removeWatch() {
+    watch = {};
+    saveWatch(watch);
+    watchMsg = 'Watch list removed from this browser.';
   }
 
   function submit(e) {
@@ -114,16 +172,29 @@
       <Scanner onresult={scanned} onclose={() => (scanning = false)} />
     {:else}
       <form onsubmit={submit}>
-        <label for="code" class="muted">NDC or barcode (type, paste or use a USB scanner)</label>
+        <label for="code" class="muted">NDC, drug name or barcode (type, paste or use a USB scanner)</label>
         <div class="row">
           <input id="code" type="text" bind:this={input} bind:value={text} onkeydown={keydown}
             autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text"
-            placeholder="0409-4902-34 or scan" />
+            placeholder="NDC, drug name, or scan" />
           <button type="submit" disabled={working || !text.trim()}>Look up</button>
         </div>
       </form>
       <button type="button" class="camera" onclick={() => (scanning = true)} disabled={working}>Scan with camera</button>
     {/if}
+    <div class="watchbar">
+      {#if index.loaded}
+        <span class="muted">Watch list: {watch.drugs ? `${watch.drugs.rows.length} drugs` : ''}{watch.drugs && watch.ndcs ? ', ' : ''}{watch.ndcs ? `${watch.ndcs.rows.length} NDCs` : ''}
+          {watch.drugs?.asOf || watch.ndcs?.asOf ? `as of ${watch.drugs?.asOf || watch.ndcs?.asOf}` : ''}</span>
+        <button type="button" class="link" onclick={() => fileInput.click()}>Replace</button>
+        <button type="button" class="link" onclick={removeWatch}>Remove</button>
+      {:else}
+        <button type="button" class="link" onclick={() => fileInput.click()}>Import watch list (drugs.json, ndcs.json)</button>
+        <span class="muted">stays on this device</span>
+      {/if}
+      <input type="file" accept=".json,application/json" multiple hidden bind:this={fileInput} onchange={importFiles} />
+    </div>
+    {#if watchMsg}<p class="small watchmsg" role="status">{watchMsg}</p>{/if}
   </section>
 
   {#if working}
@@ -134,6 +205,9 @@
   {/if}
   {#if view}
     <Result {view} onpick={(c) => handle(c.ndc10)} />
+  {/if}
+  {#if search}
+    <SearchResults {search} onpick={(t) => handle(t)} />
   {/if}
 
   <History {history} onclear={clearHistory} onopen={(h) => handle(h.ndc10)} />
@@ -160,6 +234,10 @@
   .row { display: flex; gap: 8px; }
   .row button { white-space: nowrap; }
   .camera { width: 100%; margin-top: 10px; }
+  .watchbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 10px; font-size: 14px; }
+  .link { background: none; color: var(--accent); padding: 0; font-weight: 500; text-decoration: underline; }
+  .small { font-size: 13px; }
+  .watchmsg { margin: 6px 0 0; }
   .status { margin: 0; }
   .error { color: var(--bad); margin: 0; border-color: var(--bad-soft); }
   footer { font-size: 13px; padding-bottom: 32px; }

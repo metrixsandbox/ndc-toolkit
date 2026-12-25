@@ -1,8 +1,11 @@
 <script>
   import { hyphen11 } from '../lib/ndc.js';
   import { ymd } from '../lib/summary.js';
+  import { codesNdcs, verdictText } from '../lib/watch.js';
 
   let { view, onpick } = $props();
+  const wm = $derived(view.watch?.match);
+  const wr = $derived(wm?.row);
 
   const r = $derived(view.result);
   const status = $derived(r.status.v);
@@ -62,6 +65,47 @@
     </ul>
   {:else if !failed.length}
     <p class="chip ok">No shortage, recall, discontinuation or expiry flags found</p>
+  {/if}
+
+  {#if wm}
+    <section class="watch">
+      <h3>Your watch list <span class="muted small">({view.watch.asOf || 'imported file'})</span></h3>
+      {#if wr}
+        <p class="verdict">
+          <span class="chip {wr.verdict === 'cannot' ? 'bad' : 'ok'}">{verdictText(wr, wm.ndcRow)}</span>
+          <strong>{wr.drug}</strong>
+          {#if wr.essential}<span class="chip info">Vizient essential{wr.vz_resiliency ? `, resiliency ${wr.vz_resiliency} of 5` : ''}</span>{/if}
+        </p>
+        <dl class="facts">
+          {#if wm.ndcRow}<div><dt>This NDC</dt><dd>{wm.ndcRow.qty_text ?? wm.ndcRow.qty} available{wm.ndcRow.pack ? ` · ${wm.ndcRow.pack}` : ''}{wm.ndcRow.cin ? ` · CIN ${wm.ndcRow.cin}` : ''}</dd></div>{/if}
+          {#if wr.on_hand !== '' && wr.on_hand != null}<div><dt>On hand (Omnicell)</dt><dd>{wr.on_hand}</dd></div>{/if}
+          {#if wr.doh}<div><dt>Days on hand</dt><dd>{wr.doh}{wr.run_out ? ` · runs out ${wr.run_out}` : ''}</dd></div>{/if}
+          {#if wr.use_text}<div><dt>Epic use</dt><dd>{wr.use_text}</dd></div>{/if}
+          {#if wr.back_date || wr.est_back}<div><dt>Expected back</dt><dd>{wr.back_date || wr.est_back}{wr.back_src ? ` (${wr.back_src})` : ''}</dd></div>{/if}
+          {#if wr.alert_kinds}<div><dt>Cardinal alert</dt><dd>{wr.alert_kinds}{wr.alert_since ? ` since ${wr.alert_since}` : ''}</dd></div>{/if}
+          {#if wr.zero_since}<div><dt>At 0 since</dt><dd>{wr.zero_since}</dd></div>{/if}
+        </dl>
+        {#if wr.note}<p class="small muted">{wr.note}</p>{/if}
+        {#if codesNdcs(wr.codes).length > 1}
+          <p class="small muted">Other NDCs for this drug:
+            {#each codesNdcs(wr.codes).filter((n) => n !== view.chosen.ndc11) as n, i}
+              <button type="button" class="link" onclick={() => onpick({ ndc10: hyphen11(n) })}>{hyphen11(n)}</button>{' '}
+            {/each}
+          </p>
+        {/if}
+      {:else if wm.ndcRow}
+        <p class="verdict"><span class="chip ok">{verdictText(null, wm.ndcRow)}</span> <strong>{wm.ndcRow.drug}</strong></p>
+      {:else if wm.sameProduct.length}
+        <p class="muted">This package is not on the watch list, but another size of the same product is:</p>
+        <ul class="plain">
+          {#each wm.sameProduct as r}
+            <li><span class="chip {r.verdict === 'cannot' ? 'bad' : 'ok'}">{verdictText(r)}</span> {r.drug}</li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted">Not on the watch list. It holds drugs we buy that the Cardinal catalogue flagged out or allocation-only, so this NDC was not flagged at that read, or is not one we buy.</p>
+      {/if}
+    </section>
   {/if}
 
   {#if b && (b.lot || b.expiry || b.serial)}
@@ -170,5 +214,9 @@
   .more summary { cursor: pointer; font-weight: 600; }
   .more[open] summary { margin-bottom: 8px; }
   p.chip { margin: 0; justify-self: start; }
+  .watch { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--raised); }
+  .watch h3 { margin-top: 0; }
+  .verdict { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .plain { margin: 4px 0 0; padding-left: 0; list-style: none; display: grid; gap: 4px; }
   code { margin-right: 6px; }
 </style>

@@ -71,12 +71,68 @@ export async function resolveCandidates(candidates) {
     Promise.all(candidates.map((c) => rxnavStatus(c.ndc11).catch(() => null))),
     fdaNdcByPackages(candidates.map((c) => c.ndc10)).catch(() => []),
   ]);
-  return candidates
+  const hits = candidates
     .map((c, i) => {
       const fdaHit = fda.find((r) => (r.packaging ?? []).some((p) => p.package_ndc === c.ndc10));
       return { ...c, rxnav: statuses[i], fda: fdaHit ?? null };
     })
     .filter((c) => c.rxnav || c.fda);
+  // Readings of an 11-digit NDC share that number, so RxNav confirms them all (00409669502 is both 0409-6695-02
+  // and 00409-6695-2). Keep the one the FDA directory lists, else the 10-digit form RxNav itself reports.
+  const out = [];
+  for (const ndc11 of [...new Set(hits.map((h) => h.ndc11))]) {
+    const same = hits.filter((h) => h.ndc11 === ndc11);
+    if (same.length === 1) {
+      out.push(same[0]);
+      continue;
+    }
+    const listed = same.filter((h) => h.fda);
+    if (listed.length) {
+      out.push(...listed);
+      continue;
+    }
+    const props = await rxnavProperties(ndc11).catch(() => null);
+    out.push(same.find((h) => h.ndc10 === props?.ndc10) ?? same[0]);
+  }
+  return out;
+}
+
+/**
+ * Finished drug products whose generic or brand name starts with every word typed ("etomid", "amidate",
+ * "sodium bicarb"). Returns {total, products: [{product_ndc, name, labeler, packages: [{ndc, description}]}]}.
+ */
+export async function searchByName(text) {
+  const words = String(text).toLowerCase().match(/[a-z0-9.]+/g)?.filter((w) => w.length >= 2) ?? [];
+  if (!words.length) return { total: 0, products: [] };
+  const field = (f) => '(' + words.map((w) => `${f}:${w}*`).join('+AND+') + ')';
+  const search = `${field('generic_name')}+${field('brand_name')}`;
+  const j = await getJson(`${OPENFDA}/ndc.json?search=${search}&limit=500`);
+  const products = (j?.results ?? [])
+    .filter((r) => r.finished !== false && !/BULK/i.test(r.product_type ?? '') && (r.packaging ?? []).length)
+    .map((r) => ({
+      product_ndc: r.product_ndc,
+      generic: r.generic_name ?? '',
+      brand: r.brand_name ?? '',
+      strength: (r.active_ingredients ?? []).map((a) => a.strength).join(' / '),
+      form: (r.dosage_form ?? '').toLowerCase(),
+      route: (r.route ?? []).join(', ').toLowerCase(),
+      labeler: r.labeler_name ?? '',
+      packages: (r.packaging ?? []).map((p) => ({ ndc: p.package_ndc, description: p.description ?? '' })),
+      rx: /PRESCRIPTION/i.test(r.product_type ?? ''),
+      ingredients: (r.active_ingredients ?? []).length || 1,
+    }));
+  // Prescription first, then names that start with what was typed, then single ingredients, then by name.
+  const q = words.join(' ');
+  const starts = (p) => p.generic.toLowerCase().startsWith(q) || p.brand.toLowerCase().startsWith(q);
+  products.sort((a, b) => b.rx - a.rx || starts(b) - starts(a) || a.ingredients - b.ingredients ||
+    a.generic.localeCompare(b.generic) || a.strength.localeCompare(b.strength) || a.labeler.localeCompare(b.labeler));
+  return { total: j?.meta?.results?.total ?? products.length, products };
+}
+
+/** RxNorm spelling suggestions for a name that matched nothing. */
+export async function spellingSuggestions(text) {
+  const j = await getJson(`${RXNAV}/spellingsuggestions.json?name=${encodeURIComponent(text)}`);
+  return j?.suggestionGroup?.suggestionList?.suggestion ?? [];
 }
 
 /** Shortages for this package or product, then for the same drug (any NDC) by RxNorm ID. */
