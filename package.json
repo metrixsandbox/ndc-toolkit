@@ -1,0 +1,22 @@
+{
+  "name": "ndc-toolkit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Scan a drug barcode, get the NDC, lot and expiry, and check RxNorm, the FDA NDC directory, FDA shortages and recalls.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zxing-wasm": "^3.1.9"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "svelte": "^5.63.0",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
+  }
+}

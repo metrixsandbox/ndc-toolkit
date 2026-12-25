@@ -1,0 +1,11 @@
+{
+  "name": "NDC Toolkit",
+  "short_name": "NDC Toolkit",
+  "description": "Scan a drug barcode: NDC, lot, expiry, FDA shortage and recall status.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8f7",
+  "theme_color": "#0f6e5f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
